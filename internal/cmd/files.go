@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/SeventhingsCompany/customer-api-cli/internal/exitcode"
+	"github.com/SeventhingsCompany/customer-api-cli/internal/listflags"
 	"github.com/SeventhingsCompany/customer-api-go/client"
 	"github.com/SeventhingsCompany/customer-api-go/models"
 	"github.com/spf13/cobra"
@@ -15,14 +16,42 @@ import (
 func (a *App) filesCmd() *cobra.Command {
 	c := &cobra.Command{Use: "files", Aliases: []string{"file"}, Short: "Upload, inspect and download files"}
 
+	var lf listflags.Flags
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List files",
-		Args:  cobra.NoArgs,
-		RunE: a.show(func(ctx context.Context, cl *client.Client, _ []string) (any, error) {
-			return cl.FilesList(ctx)
-		}),
+		Short: "List files (paginated)",
+		Long:  "List files. --filter works on uuid, name, type, size and created_at; the API cannot sort files.",
+		Example: `  seventhings files list --filter 'name like invoice' --per-page 20
+  seventhings files list --filter 'type = application/pdf' --all`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts, err := lf.ListOptions()
+			if err != nil {
+				return err
+			}
+			cl, err := a.Client()
+			if err != nil {
+				return err
+			}
+			if lf.All {
+				return streamAll(a, pageSeq(cmd.Context(), lf.PerPage, func(ctx context.Context, page, per int) ([]models.File, bool, error) {
+					o := *opts
+					o.Page, o.PerPage = page, per
+					res, err := cl.FilesListPaged(ctx, &o)
+					if err != nil {
+						return nil, false, err
+					}
+					return res.Items, page*per >= res.Total, nil
+				}))
+			}
+			res, err := cl.FilesListPaged(cmd.Context(), opts)
+			if err != nil {
+				return err
+			}
+			return a.print(res.Items)
+		},
 	}
+	lf.RegisterUnsorted(list.Flags())
 
 	get := &cobra.Command{
 		Use:   "get <uuid>",

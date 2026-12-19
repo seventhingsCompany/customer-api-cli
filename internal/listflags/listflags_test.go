@@ -6,6 +6,7 @@ import (
 
 	"github.com/SeventhingsCompany/customer-api-cli/internal/exitcode"
 	"github.com/SeventhingsCompany/customer-api-go/models"
+	"github.com/spf13/pflag"
 )
 
 func TestParseFilter(t *testing.T) {
@@ -60,5 +61,19 @@ func TestListOptionsEncode(t *testing.T) {
 	want := "page=2&per_page=50&sort[created_at]=DESC&filter[name][like][]=Lap+top"
 	if got := o.Encode(); got != want {
 		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
+func TestRegisterUnsortedHasNoSortFlag(t *testing.T) {
+	var f Flags
+	fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
+	f.RegisterUnsorted(fs)
+	if fs.Lookup("sort") != nil {
+		t.Error("unsorted endpoints must not offer --sort")
+	}
+	for _, name := range []string{"filter", "page", "per-page", "all"} {
+		if fs.Lookup(name) == nil {
+			t.Errorf("missing --%s", name)
+		}
 	}
 }

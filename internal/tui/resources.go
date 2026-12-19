@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"regexp"
 	"slices"
 	"strconv"
@@ -271,6 +272,48 @@ func userOptions(q query) *models.UserListOptions {
 	return o
 }
 
+// usersAll iterates every user through the paged user-list endpoint (the
+// older users endpoint is deprecated), 100 per page.
+func usersAll(ctx context.Context, cl *client.Client, opts *models.UserListOptions) iter.Seq2[models.User, error] {
+	return func(yield func(models.User, error) bool) {
+		for page := 1; ; page++ {
+			o := models.UserListOptions{}
+			if opts != nil {
+				o = *opts
+			}
+			o.Page, o.PerPage = &page, new(100)
+			res, err := cl.UserListPaged(ctx, &o)
+			if err != nil {
+				yield(models.User{}, err)
+				return
+			}
+			for _, u := range res.Items {
+				if !yield(u, nil) {
+					return
+				}
+			}
+			if len(res.Items) == 0 || page*100 >= res.Total {
+				return
+			}
+		}
+	}
+}
+
+// collectPages reads every page of a page/per_page endpoint (100 per page).
+func collectPages[T any](ctx context.Context, fetch func(ctx context.Context, page, perPage int) ([]T, bool, error)) ([]T, error) {
+	var all []T
+	for page := 1; ; page++ {
+		items, last, err := fetch(ctx, page, 100)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
+		if last || len(items) == 0 {
+			return all, nil
+		}
+	}
+}
+
 func atoi(id string) (int, error) {
 	n, err := strconv.Atoi(id)
 	if err != nil {
@@ -305,7 +348,7 @@ func resources() []*resource {
 			},
 			del: func(ctx context.Context, cl *client.Client, id string) error { return cl.ObjectDelete(ctx, id) },
 			history: func(ctx context.Context, cl *client.Client, id string) (any, error) {
-				return cl.ObjectHistory(ctx, id, &models.HistoryListOptions{PerPage: 100})
+				return cl.ObjectPagedHistory(ctx, id, &models.HistoryListOptions{PerPage: 100})
 			},
 			attach: func(ctx context.Context, cl *client.Client, id string, atts []models.FileAttachment, remove bool) (*client.Response, error) {
 				if remove {
@@ -366,18 +409,11 @@ func resources() []*resource {
 			title: "Persons", cli: "persons", sort: sortOne, singular: "person", idKey: "person_uuid", template: models.AssetTrackingTemplatePerson,
 			columns: []column{{"First name", "first_name", 3}, {"Last name", "last_name", 3}, {"E-mail", "email", 5}, {"Department", "department", 3}},
 			load: func(ctx context.Context, cl *client.Client, q query) ([]Item, int, error) {
-				if q.search != "" { // no server-side search: scan everything
-					var all []Item
-					for p, err := range cl.PersonsAll(ctx, personOptions(q)) {
-						if err != nil {
-							return nil, 0, err
-						}
-						all = append(all, personItem(&p))
-					}
-					items, total := clientPage(all, q)
-					return items, total, nil
+				o := personOptions(q).WithPage(q.page).WithPerPage(q.perPage)
+				if q.search != "" { // server-side search of names and e-mail addresses
+					o.WithQuickSearch(q.search)
 				}
-				res, err := cl.PersonsList(ctx, personOptions(q).WithPage(q.page).WithPerPage(q.perPage))
+				res, err := cl.PersonsList(ctx, o)
 				if err != nil {
 					return nil, 0, err
 				}
@@ -409,7 +445,7 @@ func resources() []*resource {
 			load: func(ctx context.Context, cl *client.Client, q query) ([]Item, int, error) {
 				if q.search != "" {
 					var all []Item
-					for u, err := range cl.UsersAll(ctx, userOptions(q)) {
+					for u, err := range usersAll(ctx, cl, userOptions(q)) {
 						if err != nil {
 							return nil, 0, err
 						}
@@ -419,7 +455,7 @@ func resources() []*resource {
 					items, total := clientPage(all, q)
 					return items, total, nil
 				}
-				res, err := cl.UsersList(ctx, userOptions(q).WithPage(q.page).WithPerPage(q.perPage))
+				res, err := cl.UserListPaged(ctx, userOptions(q).WithPage(q.page).WithPerPage(q.perPage))
 				if err != nil {
 					return nil, 0, err
 				}
@@ -445,13 +481,31 @@ func resources() []*resource {
 				{key: "comment", label: "Comment", kind: models.FieldTypeLongText},
 			},
 			load: func(ctx context.Context, cl *client.Client, q query) ([]Item, int, error) {
-				tasks, err := cl.TasksList(ctx, nil) // not paginated by the API
+				if q.search == "" {
+					res, err := cl.TaskListPaged(ctx, models.NewListOptions().WithPage(q.page).WithPerPage(q.perPage))
+					if err != nil {
+						return nil, 0, err
+					}
+					items, err := toItems(res.Items)
+					return items, res.Total, err
+				}
+				// No server-side text search over all columns: scan every page.
+				all, err := collectPages(ctx, func(ctx context.Context, page, per int) ([]models.Task, bool, error) {
+					res, err := cl.TaskListPaged(ctx, models.NewListOptions().WithPage(page).WithPerPage(per))
+					if err != nil {
+						return nil, false, err
+					}
+					return res.Items, page*per >= res.Total, nil
+				})
 				if err != nil {
 					return nil, 0, err
 				}
-				all, err := toItems(tasks)
-				items, total := clientPage(all, q)
-				return items, total, err
+				items, err := toItems(all)
+				if err != nil {
+					return nil, 0, err
+				}
+				page, total := clientPage(items, q)
+				return page, total, nil
 			},
 			get: func(ctx context.Context, cl *client.Client, id string) (Item, error) {
 				t, err := cl.TaskGet(ctx, id)
@@ -571,13 +625,30 @@ func resources() []*resource {
 			title: "Files", cli: "files", singular: "file", idKey: "uuid",
 			columns: []column{{"Name", "name", 5}, {"Type", "type", 2}, {"Size", "size", 1}, {"Created", "created_at", 3}},
 			load: func(ctx context.Context, cl *client.Client, q query) ([]Item, int, error) {
-				files, err := cl.FilesList(ctx)
+				if q.search == "" {
+					res, err := cl.FilesListPaged(ctx, models.NewListOptions().WithPage(q.page).WithPerPage(q.perPage))
+					if err != nil {
+						return nil, 0, err
+					}
+					items, err := toItems(res.Items)
+					return items, res.Total, err
+				}
+				all, err := collectPages(ctx, func(ctx context.Context, page, per int) ([]models.File, bool, error) {
+					res, err := cl.FilesListPaged(ctx, models.NewListOptions().WithPage(page).WithPerPage(per))
+					if err != nil {
+						return nil, false, err
+					}
+					return res.Items, page*per >= res.Total, nil
+				})
 				if err != nil {
 					return nil, 0, err
 				}
-				all, err := toItems(files)
-				items, total := clientPage(all, q)
-				return items, total, err
+				items, err := toItems(all)
+				if err != nil {
+					return nil, 0, err
+				}
+				page, total := clientPage(items, q)
+				return page, total, nil
 			},
 			get: func(ctx context.Context, cl *client.Client, id string) (Item, error) {
 				f, err := cl.FileGet(ctx, id)

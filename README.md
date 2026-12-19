@@ -69,14 +69,15 @@ For CI and agents, credentials can come from the environment instead:
 
 | Group | Commands |
 |---|---|
-| `objects` | list, count, get (UUID or `--barcode`), create, duplicate, update, delete, archive, unarchive, files add/remove, history |
+| `objects` | list, count, get (UUID or `--barcode`), create, duplicate, update, delete, archive, unarchive, files add/remove, comments list/create/delete/resolve/reopen, history |
 | `rooms`, `locations` | list, count, get, create, update, delete, history |
-| `persons` | list, count, get (UUID or `--id`), create, update, delete, create-user, history |
-| `users` | list, get |
-| `tasks` | list, get, create, update, set-status, delete, history |
+| `persons` | list (`--filter`, `--quick-search`), count, get (UUID or `--id`), create, update, delete, create-user, history |
+| `users` | list (`--filter`), get |
+| `tasks` | list (paged, `--tag`), get, create, update, set-status, delete, history |
 | `rental-cases` | list, get, create, update, delete, history |
 | `catalog-items` (alias `catalog`) | list, get, create, duplicate, update, delete |
-| `files` | list, get, upload, download, thumbnail |
+| `files` | list (paged, `--filter`), get, upload, download, thumbnail |
+| `categories` | list (read-only) |
 | `fields` | list, mandatory, missing, get, create, update |
 | `hub items`, `hub orders` | circularity hub: list, get, update, delete, add-objects, suggestions, orders |
 | `reports` | templates, create (PDF) |
@@ -191,6 +192,46 @@ Custom thumbnails preserve aspect ratio and require both dimensions, each from
 1 to 2000 pixels. Omitting both uses the default thumbnail. The API caches sizes
 and may reject excess sizes with HTTP 422. Existing overwrite protection applies.
 
+### Comments, categories, tags and paged lists (API v0.21728)
+
+```sh
+seventhings categories list --all
+seventhings objects comments create <object-uuid> --text "Screen cracked"
+seventhings objects comments list <object-uuid>
+seventhings objects comments resolve <object-uuid> <comment-uuid>   # reopen undoes it
+seventhings objects comments delete <object-uuid> <comment-uuid> --yes
+seventhings objects history <object-uuid> --per-page 100            # has_more instead of total
+seventhings tasks list --status open --tag "Summer festival" --sort -deadline
+seventhings tasks create --title Inspect --deadline 2027-01-31 --assignee <user-uuid> --object <object-uuid> --tag safety
+seventhings tasks update <uuid> --tag a --tag b       # replace the tags
+seventhings tasks update <uuid> --clear-tags          # remove all tags
+seventhings rental-cases create ... --tag loan --notify
+seventhings users list --filter 'lastname like Miller' --sort lastname
+seventhings persons list --quick-search "Jane Miller"
+seventhings persons list --filter 'email like @acme.com'
+seventhings files list --filter 'type = application/pdf' --per-page 20
+```
+
+- `tasks list`, `users list`, `files list`, `categories list` and `objects comments list`
+  are paged: use `--page`/`--per-page`, or `--all` to stream every page. Task lists
+  filter on `uuid`, `status`, `deadline`, `author`, `assignees`, `reference_type`, `title`,
+  `slug`, `comment`, `created_at` and `tags`; `--tag` keeps tasks that carry all given tags.
+  Files filter on `uuid`, `name`, `type`, `size` and `created_at` and cannot be sorted.
+  Users filter on `firstname`, `lastname`, `display_name` and `email` and sort by `id`,
+  `email`, `firstname` or `lastname`.
+- `--quick-search` on `persons list` searches names and e-mail addresses; the server then
+  ignores `--filter`, so the CLI rejects both together.
+- Task and rental updates without `--tag`/`--clear-tags` keep the stored tags. Tags are
+  1 to 64 characters. `rental-cases create/update` accept `--notify` (and `--notify=false`).
+- `rental-cases create` lists objects that could not be reserved as `skipped_object_uuids`
+  and exits with code 8 (the rental case itself was created). Servers may instead refuse
+  an overlapping reservation with HTTP 400 (exit 5).
+- `fields list` shows the `CATEGORY` and `MULTI_SELECT` field types and `is_meta_field`; task and
+  rental references carry `may_open`. The interactive forms do not edit `CATEGORY`/`MULTI_SELECT` fields.
+- `tasks list --assignee` matches with `like` and `--reference-type` is checked but not sent,
+  because the live API finds nothing with `eq`/`in` for assignees or with any operator for
+  `reference_type = asset`.
+
 ### Agent mode
 
 ```sh
@@ -216,7 +257,7 @@ Errors are a single JSON line on stderr:
 | 5 | 400, 409 or 422 (validation) |
 | 6 | rate limited after retries |
 | 7 | server error |
-| 8 | partial success (HTTP 207) |
+| 8 | partial success (HTTP 207, or a rental case created without some unavailable objects) |
 
 ### Rate limiting
 
@@ -251,7 +292,7 @@ cancelable. SDK response headers are retained on API errors without being logged
   The product catalog feature and appropriate permissions are required; a
   permission error does not prevent using other tabs. The `1`–`8` shortcuts
   are unchanged, and Settings remains last.
-- **Browse:** select rows with `↑`/`↓`; press `j` for the next page and `k` for the previous page (Page Down/Up and `]`/`[` also work). Search with `s` (or `/`), `enter` opens details, `h` shows history. In details, history, help and Settings, `j`/`k` move down/up instead. The footer shows "page X of Y" where the API reports a total. `esc` cancels a request that is still loading.
+- **Browse:** select rows with `↑`/`↓`; press `j` for the next page and `k` for the previous page (Page Down/Up and `]`/`[` also work). Search with `s` (or `/`; persons use the server's quick search), `enter` opens details, `h` shows history. In details, history, help and Settings, `j`/`k` move down/up instead. The footer shows "page X of Y" where the API reports a total. `esc` cancels a request that is still loading.
 - **Filter and sort:** `f` takes the same filters as `--filter` (one `field op value` per line) and a sort such as `-updated_at`, where the API supports them: objects, rooms, locations, rental cases and the circularity hub. Persons and users can only be sorted. `esc` clears the search, filter and sort.
 - **Copy:** `y` copies the selected record's ID. `Y` copies the CLI command for the current view, e.g. `seventhings objects list --filter 'inventory_name like Laptop' --sort -updated_at`. Copying uses OSC 52, which also works over SSH; in tmux, turn on `set-clipboard`.
 - **Pictures:** details show the record's picture, and the Files tab previews images. `p` hides or shows them. For multiple images, `[` and `]` select the previous/next image (wrapping at the ends); the caption shows the current position. Only selected images are fetched and cached. `O` opens the selected image or file in your system's default viewer; over SSH, use `D` in the Files tab to download it instead. In lists, `[`/`]` still page through records. The best supported format is detected automatically:

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Support customer API v0.21728 through `customer-api-go` v1.6.0.
+- Add `categories list` and `objects comments list/create/delete/resolve/reopen`.
+- Use the paged endpoints: `objects history` (reports `has_more` instead of `total`),
+  `tasks list` (now paginated, with `--filter`, `--sort`, `--page`, `--per-page`,
+  `--all` and `--tag`), `users list` (adds `--filter` and sorting by `firstname` and
+  `lastname`) and `files list` (adds `--filter`, `--page`, `--per-page`, `--all`).
+  `tasks list --assignee` matches with `like`, and `--reference-type` is validated
+  but no longer sent, because the live API returns nothing for those `eq` filters.
+  The interactive UI pages tasks and files on the server and loads users through
+  `user-list`; the deprecated endpoints are no longer called.
+- Add `persons list --filter` and `--quick-search`; the Persons tab uses the server's
+  quick search instead of scanning every person.
+- Add `--tag` and `--clear-tags` to `tasks` and `rental-cases` create/update, and `--notify`
+  to rental cases. Updates without them keep the stored tags.
+- `rental-cases create` prints `skipped_object_uuids` and exits with code 8 when some objects
+  were not reservable.
+- Field definitions may now be `CATEGORY` and `MULTI_SELECT`; the forms skip these types.
+
 ## v0.3.0
 
 - Add `objects create --from-catalog` and `b` in Catalog lists/details to review

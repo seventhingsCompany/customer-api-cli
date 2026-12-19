@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/SeventhingsCompany/customer-api-cli/internal/exitcode"
+	"github.com/SeventhingsCompany/customer-api-cli/internal/listflags"
 	"github.com/SeventhingsCompany/customer-api-go/client"
 	"github.com/SeventhingsCompany/customer-api-go/models"
 	"github.com/spf13/cobra"
@@ -16,6 +17,8 @@ type sortOrderFlags struct {
 	page, perPage int
 	sortBy, order string
 	all           bool
+	filters       []string
+	quickSearch   string
 }
 
 func (f *sortOrderFlags) register(c *cobra.Command, sortHelp string) {
@@ -24,6 +27,26 @@ func (f *sortOrderFlags) register(c *cobra.Command, sortHelp string) {
 	c.Flags().StringVar(&f.sortBy, "sort", "", sortHelp)
 	c.Flags().StringVar(&f.order, "order", "", "asc or desc")
 	c.Flags().BoolVar(&f.all, "all", false, "fetch every page (streams NDJSON in JSON mode)")
+}
+
+// registerFilters adds --filter, and --quick-search when quick is set.
+func (f *sortOrderFlags) registerFilters(c *cobra.Command, filterHelp string, quick bool) {
+	c.Flags().StringArrayVarP(&f.filters, "filter", "f", nil, filterHelp)
+	if quick {
+		c.Flags().StringVar(&f.quickSearch, "quick-search", "", "search names and e-mail addresses (replaces --filter)")
+	}
+}
+
+func (f *sortOrderFlags) filterEntries() ([]models.FilterEntry, error) {
+	entries := make([]models.FilterEntry, 0, len(f.filters))
+	for _, s := range f.filters {
+		e, err := listflags.ParseFilter(s)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
 }
 
 func (f *sortOrderFlags) orderPtr() (*models.UserSortOrder, error) {
@@ -56,7 +79,17 @@ func (f *sortOrderFlags) personOptions() (*models.PersonListOptions, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &models.PersonListOptions{Page: optInt(f.page), PerPage: optInt(f.perPage), SortBy: optStr(f.sortBy), Order: order}, nil
+	filters, err := f.filterEntries()
+	if err != nil {
+		return nil, err
+	}
+	if f.quickSearch != "" && len(filters) > 0 {
+		return nil, exitcode.Usagef("--quick-search replaces --filter; give only one of them")
+	}
+	return &models.PersonListOptions{
+		Page: optInt(f.page), PerPage: optInt(f.perPage), SortBy: optStr(f.sortBy), Order: order,
+		Filters: filters, QuickSearch: optStr(f.quickSearch),
+	}, nil
 }
 
 func (f *sortOrderFlags) userOptions() (*models.UserListOptions, error) {
@@ -64,14 +97,18 @@ func (f *sortOrderFlags) userOptions() (*models.UserListOptions, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &models.UserListOptions{Page: optInt(f.page), PerPage: optInt(f.perPage), Order: order}
+	filters, err := f.filterEntries()
+	if err != nil {
+		return nil, err
+	}
+	o := &models.UserListOptions{Page: optInt(f.page), PerPage: optInt(f.perPage), Order: order, Filters: filters}
 	switch f.sortBy {
 	case "":
-	case "id", "email":
+	case "id", "email", "firstname", "lastname":
 		by := models.UserSortBy(f.sortBy)
 		o.SortBy = &by
 	default:
-		return nil, exitcode.Usagef("--sort must be id or email")
+		return nil, exitcode.Usagef("--sort must be id, email, firstname or lastname")
 	}
 	return o, nil
 }
@@ -127,6 +164,9 @@ func (a *App) personsCmd() *cobra.Command {
 		},
 	}
 	lf.register(list, "sort by field key")
+	lf.registerFilters(list, `filter as "field op value" on person field keys, repeatable (an unknown field gives HTTP 500)`, true)
+	list.Example = `  seventhings persons list --filter 'email like @acme.com' --sort last_name
+  seventhings persons list --quick-search "Jane Miller"`
 
 	count := &cobra.Command{
 		Use:   "count",
@@ -225,16 +265,26 @@ func (a *App) usersCmd() *cobra.Command {
 				return err
 			}
 			if lf.all {
-				return streamAll(a, cl.UsersAll(cmd.Context(), opts))
+				return streamAll(a, pageSeq(cmd.Context(), lf.perPage, func(ctx context.Context, page, per int) ([]models.User, bool, error) {
+					o := *opts
+					o.Page, o.PerPage = &page, &per
+					res, err := cl.UserListPaged(ctx, &o)
+					if err != nil {
+						return nil, false, err
+					}
+					return res.Items, page*per >= res.Total, nil
+				}))
 			}
-			res, err := cl.UsersList(cmd.Context(), opts)
+			res, err := cl.UserListPaged(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
 			return a.print(res.Items)
 		},
 	}
-	lf.register(list, "sort by id or email")
+	lf.register(list, "sort by id, email, firstname or lastname")
+	lf.registerFilters(list, `filter as "field op value" on firstname, lastname, display_name or email, repeatable`, false)
+	list.Example = `  seventhings users list --filter 'lastname like Miller' --sort lastname`
 
 	var byID int
 	get := &cobra.Command{

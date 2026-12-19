@@ -37,7 +37,7 @@ var All = []struct {
 	{Invalid, "invalid", "400, 409 or 422"},
 	{RateLimited, "rate_limited", "429 after retries"},
 	{Server, "server", "5xx"},
-	{Partial, "partial", "207 multi-status: some items failed"},
+	{Partial, "partial", "207 multi-status: some items failed, or rental objects were skipped"},
 }
 
 // UsageError is a user error in arguments or input.
