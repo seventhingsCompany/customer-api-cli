@@ -48,7 +48,7 @@ func loadChoices(ctx context.Context, cl *client.Client, src choiceSource) ([][2
 	}
 	switch src {
 	case srcUserUUID, srcUserID:
-		for u, err := range cl.UsersAll(ctx, nil) {
+		for u, err := range usersAll(ctx, cl, nil) {
 			if err != nil {
 				return nil, err
 			}

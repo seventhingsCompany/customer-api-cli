@@ -79,11 +79,11 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 					Attributes: []models.FieldAttribute{{Type: "mandatory", Value: "yes"}}},
 				{FieldKey: "documents", FieldType: models.FieldDefinitionFieldType{Name: models.FieldTypeAttachment}},
 			}, f.defsExtra...))
-		case r.Method == "GET" && path == "task-management/tasks":
+		case r.Method == "GET" && path == "task-management/task-list":
 			f.mu.Lock()
 			st := f.tasks["t1"]
 			f.mu.Unlock()
-			_ = enc.Encode([]map[string]any{{"uuid": "t1", "title": "Check extinguisher", "status": st}})
+			_ = enc.Encode(map[string]any{"items": []map[string]any{{"uuid": "t1", "title": "Check extinguisher", "status": st}}, "page": 1, "per_page": 50, "total": 1, "sort": []any{}})
 		case r.Method == "POST" && path == "file":
 			w.Header().Set("Location", "/customer-api/v1/file/f10")
 			w.WriteHeader(201)
@@ -105,7 +105,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 			w.WriteHeader(201)
 		case r.Method == "GET" && path == "rental-management/rental-cases":
 			_ = enc.Encode(map[string]any{"items": []any{}})
-		case r.Method == "GET" && path == "users":
+		case r.Method == "GET" && path == "user-list":
 			_ = enc.Encode(map[string]any{"items": []map[string]any{
 				{"uuid": "u-1", "email": "ada@example.test", "display_name": "Ada"},
 				{"uuid": "u-2", "email": "linus@example.test"},
