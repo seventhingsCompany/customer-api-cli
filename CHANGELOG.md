@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.0
 
 - Support customer API v0.21728 through `customer-api-go` v1.6.0.
 - Add `categories list` and `objects comments list/create/delete/resolve/reopen`.
@@ -19,6 +19,7 @@
 - `rental-cases create` prints `skipped_object_uuids` and exits with code 8 when some objects
   were not reservable.
 - Field definitions may now be `CATEGORY` and `MULTI_SELECT`; the forms skip these types.
+- Require Go 1.27.5 for standard library security fixes.
 
 ## v0.3.0
 
