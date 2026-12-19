@@ -30,7 +30,7 @@ func (a *App) objectsCmd() *cobra.Command {
 		},
 		delete: (*client.Client).ObjectDelete,
 		history: func(c *client.Client, ctx context.Context, uuid string, o *models.HistoryListOptions) (any, error) {
-			return c.ObjectHistory(ctx, uuid, o)
+			return c.ObjectPagedHistory(ctx, uuid, o)
 		},
 	})
 
@@ -66,6 +66,7 @@ func (a *App) objectsCmd() *cobra.Command {
 		a.uuidActionCmd("archive", "Archive an object", "object", "Archived", true, (*client.Client).ObjectArchive),
 		a.uuidActionCmd("unarchive", "Unarchive an object", "object", "Unarchived", false, (*client.Client).ObjectUnarchive),
 		a.objectFilesCmd(),
+		a.objectCommentsCmd(),
 	)
 	return c
 }

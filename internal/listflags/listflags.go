@@ -23,6 +23,8 @@ var Operators = map[string]models.FilterOperator{
 	"in": models.FilterIn, "nin": models.FilterNin, "not_in": models.FilterNin,
 }
 
+const filterHelp = `filter as "field op value", repeatable; ops: = != > >= < <= like nlike in nin (in/nin take comma-separated values)`
+
 // Flags holds list flag values.
 type Flags struct {
 	Filters []string
@@ -36,13 +38,19 @@ type Flags struct {
 // with typed filters instead).
 func (f *Flags) Register(fs *pflag.FlagSet, filterable bool) {
 	if filterable {
-		fs.StringArrayVarP(&f.Filters, "filter", "f", nil,
-			`filter as "field op value", repeatable; ops: = != > >= < <= like nlike in nin (in/nin take comma-separated values)`)
+		fs.StringArrayVarP(&f.Filters, "filter", "f", nil, filterHelp)
 		fs.StringArrayVar(&f.Sorts, "sort", nil, `sort as "field", "field:desc" or "-field", repeatable`)
 	}
 	fs.IntVar(&f.Page, "page", 0, "page number (1-based)")
 	fs.IntVar(&f.PerPage, "per-page", 0, "page size")
 	fs.BoolVar(&f.All, "all", false, "fetch every page (streams NDJSON in JSON mode)")
+}
+
+// RegisterUnsorted is Register for endpoints that filter and page but cannot
+// sort (files): it adds --filter, --page, --per-page and --all, but no --sort.
+func (f *Flags) RegisterUnsorted(fs *pflag.FlagSet) {
+	fs.StringArrayVarP(&f.Filters, "filter", "f", nil, filterHelp)
+	f.Register(fs, false)
 }
 
 // ListOptions converts to *models.ListOptions.

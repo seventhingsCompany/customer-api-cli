@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/SeventhingsCompany/customer-api-cli/internal/exitcode"
 	"github.com/SeventhingsCompany/customer-api-cli/internal/input"
@@ -12,6 +13,7 @@ import (
 	"github.com/SeventhingsCompany/customer-api-go/client"
 	"github.com/SeventhingsCompany/customer-api-go/models"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // taskInputFlags are convenience flags layered over --data/--set. They map to
@@ -25,6 +27,8 @@ type taskInputFlags struct {
 	assignees []string
 	objects   []string
 	notify    bool
+	tags      []string
+	clearTags bool
 }
 
 func (f *taskInputFlags) register(c *cobra.Command) {
@@ -35,6 +39,7 @@ func (f *taskInputFlags) register(c *cobra.Command) {
 	c.Flags().StringArrayVar(&f.assignees, "assignee", nil, "assignee user UUID (repeatable)")
 	c.Flags().StringArrayVar(&f.objects, "object", nil, "referenced object UUID (repeatable)")
 	c.Flags().BoolVar(&f.notify, "notify", false, "notify assignees")
+	registerTagFlags(c, &f.tags, &f.clearTags)
 }
 
 func (f *taskInputFlags) body(a *App, cmd *cobra.Command) (map[string]any, error) {
@@ -61,10 +66,38 @@ func (f *taskInputFlags) body(a *App, cmd *cobra.Command) (map[string]any, error
 	if fl.Changed("notify") {
 		body["notify"] = f.notify
 	}
+	if err := applyTags(fl, body, f.tags, f.clearTags); err != nil {
+		return nil, err
+	}
 	if len(body) == 0 {
 		return nil, usageNoBody()
 	}
 	return body, nil
+}
+
+// registerTagFlags adds --tag and --clear-tags.
+func registerTagFlags(c *cobra.Command, tags *[]string, clear *bool) {
+	c.Flags().StringArrayVar(tags, "tag", nil, "tag (repeatable, 1-64 characters); replaces the stored tags on update")
+	c.Flags().BoolVar(clear, "clear-tags", false, "remove all tags (update)")
+}
+
+// applyTags puts the tag flags into body. Without either flag "tags" is left
+// out, which keeps the stored tags on update.
+func applyTags(fl *pflag.FlagSet, body map[string]any, tags []string, clear bool) error {
+	switch {
+	case clear && fl.Changed("tag"):
+		return exitcode.Usagef("--tag and --clear-tags cannot be combined")
+	case clear:
+		body["tags"] = []string{}
+	case fl.Changed("tag"):
+		for _, t := range tags {
+			if n := utf8.RuneCountInString(t); n < 1 || n > 64 {
+				return exitcode.Usagef("--tag %q: tags must be 1 to 64 characters", t)
+			}
+		}
+		body["tags"] = tags
+	}
+	return nil
 }
 
 func assetRefs(uuids []string) []map[string]string {
@@ -79,31 +112,55 @@ func (a *App) tasksCmd() *cobra.Command {
 	c := &cobra.Command{Use: "tasks", Aliases: []string{"task"}, Short: "Manage tasks"}
 
 	var status, from, to, assignee, author, refType string
+	var tags []string
+	var lf listflags.Flags
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List tasks (not paginated; the API returns up to 10,000)",
-		Args:  cobra.NoArgs,
-		RunE: a.show(func(ctx context.Context, cl *client.Client, _ []string) (any, error) {
-			st, err := statusValue(status, "status", models.TaskStatusOpen, models.TaskStatusClosed)
+		Short: "List tasks (paginated; filter, sort and tags supported)",
+		Long: `List tasks. --status, --deadline-from, --deadline-to, --assignee,
+--author and --tag are shortcuts for filters (--reference-type is checked but
+not sent: asset is the only type); --filter reaches the other
+filterable fields: uuid, status, deadline, author, assignees, reference_type,
+title, slug, comment, created_at and tags. --tag keeps tasks carrying all given
+tags (case-insensitive).`,
+		Example: `  seventhings tasks list --status open --tag "Summer festival" --sort -deadline
+  seventhings tasks list --filter 'title like fire' --all`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts, err := taskListOptions(&lf, status, refType, from, to, assignee, author, tags)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			rt, err := statusValue(refType, "reference-type", models.TaskReferenceTypeAsset)
+			cl, err := a.Client()
 			if err != nil {
-				return nil, err
+				return err
 			}
-			return cl.TasksList(ctx, &models.TaskListOptions{
-				Status: st, ReferenceType: rt,
-				DeadlineFrom: optStr(from), DeadlineTo: optStr(to), Assignee: optStr(assignee), Author: optStr(author),
-			})
-		}),
+			if lf.All {
+				return streamAll(a, pageSeq(cmd.Context(), lf.PerPage, func(ctx context.Context, page, per int) ([]models.Task, bool, error) {
+					o := *opts
+					o.Page, o.PerPage = page, per
+					res, err := cl.TaskListPaged(ctx, &o)
+					if err != nil {
+						return nil, false, err
+					}
+					return res.Items, page*per >= res.Total, nil
+				}))
+			}
+			res, err := cl.TaskListPaged(cmd.Context(), opts)
+			if err != nil {
+				return err
+			}
+			return a.print(res.Items)
+		},
 	}
+	lf.Register(list.Flags(), true)
 	list.Flags().StringVar(&status, "status", "", "open or closed")
 	list.Flags().StringVar(&from, "deadline-from", "", "deadline on or after (ISO 8601)")
 	list.Flags().StringVar(&to, "deadline-to", "", "deadline on or before (ISO 8601)")
 	list.Flags().StringVar(&assignee, "assignee", "", "assignee user UUID")
 	list.Flags().StringVar(&author, "author", "", "author user UUID")
-	list.Flags().StringVar(&refType, "reference-type", "", "reference type (asset)")
+	list.Flags().StringVar(&refType, "reference-type", "", "reference type (asset, the only type; not sent as a filter)")
+	list.Flags().StringArrayVar(&tags, "tag", nil, "only tasks carrying this tag (repeatable: all must match)")
 
 	get := &cobra.Command{
 		Use:   "get <uuid>",
@@ -225,6 +282,44 @@ Use --set 'reminders:=[]' to disable reminders, or for example
 	return c
 }
 
+// taskListOptions builds the task-list query from the generic list flags and
+// the task-specific shortcut flags.
+func taskListOptions(lf *listflags.Flags, status, refType, from, to, assignee, author string, tags []string) (*models.ListOptions, error) {
+	st, err := statusValue(status, "status", models.TaskStatusOpen, models.TaskStatusClosed)
+	if err != nil {
+		return nil, err
+	}
+	// reference-type is validated but not sent: asset is the only type, and the
+	// live API answers an empty list for reference_type eq/in/like asset.
+	if _, err := statusValue(refType, "reference-type", models.TaskReferenceTypeAsset); err != nil {
+		return nil, err
+	}
+	o, err := lf.ListOptions()
+	if err != nil {
+		return nil, err
+	}
+	if st != nil {
+		o.Where(models.Eq("status", string(*st)))
+	}
+	if from != "" {
+		o.Where(models.Gte("deadline", from))
+	}
+	if to != "" {
+		o.Where(models.Lte("deadline", to))
+	}
+	if assignee != "" {
+		// The live API matches assignees with like only; eq and in find nothing.
+		o.Where(models.Like("assignees", assignee))
+	}
+	if author != "" {
+		o.Where(models.Eq("author", author))
+	}
+	if len(tags) > 0 {
+		o.Where(models.In("tags", tags...))
+	}
+	return o, nil
+}
+
 // emptyTaskSlices normalizes required lists, leaving optional reminders untouched.
 func emptyTaskSlices(assignees *[]string, refs *[]models.TaskReferenceInput) {
 	if *assignees == nil {
@@ -245,6 +340,9 @@ type rentalInputFlags struct {
 	isFullDay          bool
 	comment, respUser  string
 	objects            []string
+	notify             bool
+	tags               []string
+	clearTags          bool
 }
 
 func (f *rentalInputFlags) register(c *cobra.Command) {
@@ -259,6 +357,8 @@ func (f *rentalInputFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.comment, "comment", "", "comment")
 	c.Flags().StringVar(&f.respUser, "responsible", "", "responsible user UUID")
 	c.Flags().StringArrayVar(&f.objects, "object", nil, "rented object UUID (repeatable)")
+	c.Flags().BoolVar(&f.notify, "notify", false, "send notifications for this rental case (--notify=false disables them)")
+	registerTagFlags(c, &f.tags, &f.clearTags)
 }
 
 func (f *rentalInputFlags) body(a *App, cmd *cobra.Command) (map[string]any, error) {
@@ -292,6 +392,12 @@ func (f *rentalInputFlags) body(a *App, cmd *cobra.Command) (map[string]any, err
 	}
 	if fl.Changed("object") {
 		body["references"] = assetRefs(f.objects)
+	}
+	if fl.Changed("notify") {
+		body["notify"] = f.notify
+	}
+	if err := applyTags(fl, body, f.tags, f.clearTags); err != nil {
+		return nil, err
 	}
 	if len(body) == 0 {
 		return nil, usageNoBody()
@@ -344,7 +450,8 @@ func (a *App) rentalCasesCmd() *cobra.Command {
 		Long: `Create a rental case. The API requires a title, a renter, at least one
 object, issue and due dates, and a responsible user. For timed rentals, also give
 --issue-at and --due-at as RFC 3339 timestamps and optionally --is-full-day=false.
-The return timestamp is exclusive.`,
+The return timestamp is exclusive. Objects that cannot be reserved are left out of
+the rental case; they are listed as skipped_object_uuids and the exit code is 8.`,
 		Example: `  seventhings rental-cases create --title "Beamer for workshop" --renter user:<user-uuid> \
     --object <object-uuid> --issue-date 2026-10-01 --due-date 2026-10-08 --responsible <user-uuid>`,
 		Args: cobra.NoArgs,
@@ -380,11 +487,20 @@ The return timestamp is exclusive.`,
 			if err != nil {
 				return err
 			}
-			uuid, err := cl.RentalCaseCreate(cmd.Context(), in)
+			res, err := cl.RentalCaseCreateWithResult(cmd.Context(), in)
 			if err != nil {
 				return err
 			}
-			return a.done("Created rental case "+uuid, map[string]any{"uuid": uuid})
+			if len(res.SkippedObjectUUIDs) == 0 {
+				return a.done("Created rental case "+res.UUID, map[string]any{"uuid": res.UUID, "skipped_object_uuids": []string{}})
+			}
+			// Some objects were not reservable: report them and signal partial success.
+			if err := a.printer.Print(map[string]any{"uuid": res.UUID, "skipped_object_uuids": res.SkippedObjectUUIDs}); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(a.io.Err, "rental case %s created without %d unavailable object(s): %s\n",
+				res.UUID, len(res.SkippedObjectUUIDs), strings.Join(res.SkippedObjectUUIDs, ", "))
+			return &exitcode.PartialError{}
 		},
 	}
 	cf.register(create)
