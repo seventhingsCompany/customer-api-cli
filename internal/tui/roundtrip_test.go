@@ -68,7 +68,7 @@ func TestCLICommandRoundTrip(t *testing.T) {
 	}{
 		{0, "Lap top", "barcode = it's\ninventory_group in IT, Möbel", "-updated_at",
 			[]string{"/objects?", "page=2", "filter[inventory_name][like][]=Lap+top", "filter[barcode][eq]=it%27s", "filter[inventory_group][in][]=M%C3%B6bel", "sort[updated_at]=DESC"}},
-		{3, "", "", "last_name:desc", []string{"/persons?", "sort_by=last_name", "order=desc"}},
+		{3, "", "", "last_name:desc", []string{"/persons?", "sort[last_name]=DESC"}},
 		{4, "", "", "email", []string{"/user-list?", "sort_by=email", "order=asc"}},
 		{6, "", "status = open", "title", []string{"/rental-management/rental-cases?", "filter[status][eq]=open", "sort[title]=ASC"}},
 		{8, "chair", "", "", []string{"/circularity-hub/items?", "filter[name][like][]=chair"}},

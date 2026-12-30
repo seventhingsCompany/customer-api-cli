@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0
+
+- Add `rental-cases update --status` to confirm, hand out, take back or reject a rental case.
+- `persons list --sort` now sorts; the server ignored the parameters sent before.
+- Updating a task keeps the status of its objects and can clear its attachments.
+- Use `customer-api-go` v1.7.0.
+
 ## v0.4.0
 
 - Support customer API v0.21728 through `customer-api-go` v1.6.0.

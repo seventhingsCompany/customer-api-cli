@@ -70,7 +70,7 @@ func TestSortPersonsAndUsers(t *testing.T) {
 		t.Error("persons offer a filter the API does not support")
 	}
 	d.key("-last_name", "enter")
-	if !calledWith(f, "GET persons?", "sort_by=last_name", "order=desc") {
+	if !calledWith(f, "GET persons?", "sort[last_name]=DESC") {
 		t.Fatalf("no sorted request: %v", f.calls)
 	}
 

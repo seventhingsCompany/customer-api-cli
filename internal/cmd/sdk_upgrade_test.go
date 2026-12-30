@@ -257,6 +257,7 @@ func TestTaskReminderSemantics(t *testing.T) {
 	}
 	api.json("GET task-management/task/t1", 200, map[string]any{
 		"uuid": "t1", "title": "Task", "reminders": []any{map[string]any{"unit": "days", "value": 2}},
+		"references": []any{map[string]any{"type": "asset", "uuid": "o1", "name": "Desk", "status": "done"}},
 	})
 	api.routes["PUT task-management/task/t1"] = func(w http.ResponseWriter, _ []byte) { w.WriteHeader(204) }
 	for _, verb := range []string{"create", "update"} {
@@ -277,6 +278,11 @@ func TestTaskReminderSemantics(t *testing.T) {
 				r := run(t, api.env(t), "", args...)
 				if r.code != 0 {
 					t.Fatalf("result: %+v", r)
+				}
+				if verb == "update" {
+					if ref := api.body(method)["references"].([]any)[0].(map[string]any); ref["status"] != "done" {
+						t.Errorf("stored reference status lost: %v", ref)
+					}
 				}
 				got, exists := api.body(method)["reminders"]
 				switch {
@@ -356,6 +362,23 @@ func TestTimedRentalCreateAndUpdate(t *testing.T) {
 		if got["renter"].(map[string]any)["value"] != "Jane" || got["attachments"].([]any)[0] != "f1" || got["responsible_user_uuid"] != "u1" {
 			t.Errorf("update dropped state: %v", got)
 		}
+	}
+	// A stored status is never sent back; the server refuses a move to the same one.
+	current["status"] = "confirmed"
+	if r := run(t, api.env(t), "", "rental-cases", "update", "r1", "--title", "New"); r.code != 0 {
+		t.Fatalf("update title: %+v", r)
+	}
+	if got, ok := api.body("PUT rental-management/rental-case/r1")["status"]; ok {
+		t.Errorf("stored status sent back: %v", got)
+	}
+	if r := run(t, api.env(t), "", "rental-cases", "update", "r1", "--status", "borrowed"); r.code != 0 {
+		t.Fatalf("update status: %+v", r)
+	}
+	if got := api.body("PUT rental-management/rental-case/r1"); got["status"] != "borrowed" || got["title"] != "Timed" {
+		t.Errorf("status update: %v", got)
+	}
+	if r := run(t, api.env(t), "", "rental-cases", "update", "r1", "--status", "return_overdue"); r.code != exitcode.Usage {
+		t.Errorf("the server sets overdue statuses: %+v", r)
 	}
 	r = run(t, api.env(t), "", "rental-cases", "update", "r1", "--set", "renter:=null")
 	if r.code != exitcode.Usage {

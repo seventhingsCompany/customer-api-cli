@@ -12,7 +12,7 @@ import (
 )
 
 // sortOrderFlags are the page/sort flags of the persons and users endpoints,
-// which take sort_by + order instead of the generic filter syntax.
+// which sort by one field instead of taking the generic --sort syntax.
 type sortOrderFlags struct {
 	page, perPage int
 	sortBy, order string
