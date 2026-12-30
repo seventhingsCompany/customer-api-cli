@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -405,6 +406,13 @@ func (f *rentalInputFlags) body(a *App, cmd *cobra.Command) (map[string]any, err
 	return body, nil
 }
 
+// rentalStatuses are the statuses a user can set; the overdue ones are set by the server.
+var rentalStatuses = []string{
+	string(models.RentalCaseStatusRequested), string(models.RentalCaseStatusConfirmed),
+	string(models.RentalCaseStatusBorrowed), string(models.RentalCaseStatusCompleted),
+	string(models.RentalCaseStatusRejected),
+}
+
 func (a *App) rentalCasesCmd() *cobra.Command {
 	c := &cobra.Command{Use: "rental-cases", Aliases: []string{"rental-case", "rentals"}, Short: "Manage rental cases"}
 
@@ -506,11 +514,27 @@ the rental case; they are listed as skipped_object_uuids and the exit code is 8.
 	cf.register(create)
 
 	var uf rentalInputFlags
+	var status string
 	update := &cobra.Command{
 		Use:   "update <uuid>",
 		Short: "Update a rental case (fields not given keep their current values)",
-		Args:  cobra.ExactArgs(1),
+		Long: `Update a rental case, preserving omitted fields.
+
+--status moves the case along its workflow. The API allows only these moves:
+  confirmed  from requested or rejected
+  borrowed   from confirmed or pickup_overdue
+  completed  from borrowed or return_overdue
+  rejected   from requested, confirmed or pickup_overdue
+  requested  from any status`,
+		Example: `  seventhings rental-cases update <uuid> --status confirmed`,
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("status") {
+				if !slices.Contains(rentalStatuses, status) {
+					return exitcode.Usagef("--status must be one of %s", strings.Join(rentalStatuses, ", "))
+				}
+				uf.sets = append(uf.sets, "status="+status)
+			}
 			body, err := uf.body(a, cmd)
 			if err != nil {
 				return err
@@ -540,6 +564,7 @@ the rental case; they are listed as skipped_object_uuids and the exit code is 8.
 		},
 	}
 	uf.register(update)
+	update.Flags().StringVar(&status, "status", "", "new status: "+strings.Join(rentalStatuses, ", "))
 
 	c.AddCommand(list, get, write(create), write(update),
 		a.uuidActionCmd("delete", "Delete a rental case", "rental case", "Deleted", true, (*client.Client).RentalCaseDelete),

@@ -177,6 +177,7 @@ seventhings rental-cases create --title 'Workshop loan' --renter plain:Jane \
   --issue-date 2026-12-01 --due-date 2026-12-01 --is-full-day=false \
   --issue-at 2026-12-01T09:00:00+01:00 --due-at 2026-12-01T11:00:00+01:00
 seventhings rental-cases update <uuid> --is-full-day --due-date 2026-12-02
+seventhings rental-cases update <uuid> --status confirmed   # then borrowed, completed
 seventhings tasks update <uuid> --set 'reminders:=[]'       # disable reminders
 seventhings tasks update <uuid> --set 'reminders:=[{"unit":"days","value":0}]'
 seventhings files thumbnail <file-uuid> --width 320 --height 240 --out thumb.png

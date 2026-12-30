@@ -158,6 +158,8 @@ func AttachmentUUIDs(m map[string]any) {
 func RentalCaseFixup(changes map[string]any) func(map[string]any) {
 	return func(m map[string]any) {
 		AttachmentUUIDs(m)
+		// The server refuses a move to the status a case already has.
+		delete(m, "status")
 		fullDay, _ := changes["is_full_day"].(bool)
 		_, kindChanged := changes["is_full_day"]
 		_, issueChanged := changes["issue_at"]
